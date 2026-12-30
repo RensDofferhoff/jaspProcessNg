@@ -1,0 +1,13 @@
+{
+  "protocol_version": 2,
+  "runtime": "r-ng",
+  "runner": "r-ng",
+  "name": "jaspProcessNg",
+  "package": "jaspProcessNg",
+  "version": "0.1.0",
+  "minJaspVersion": "1.0.0",
+  "analyses": [
+    "ClassicProcess",
+    "BayesianProcess"
+  ]
+}

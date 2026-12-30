@@ -1,0 +1,44 @@
+Package: jaspProcessNg
+Type: Package
+Title: NEO JASP Process Analysis Module (R NG SDK)
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+Description: Complete R Next-Generation port of jaspProcess (Classical and Bayesian
+    Conditional Process Analysis) with automatic content-addressed step caching,
+    Hayes (2022) configurations, lavaan/blavaan/dagitty parity, and native
+    theme-free Vega-Lite v6 plots via jaspGraphsNg.
+License: GPL (>= 2)
+Encoding: UTF-8
+Imports:
+    blavaan,
+    coda,
+    dagitty,
+    igraph,
+    jaspBayesNg,
+    jaspGraphsNg,
+    jaspNg,
+    jaspStatsNg,
+    lavaan,
+    loo,
+    rjags,
+    rstan,
+    runjags,
+    stats,
+    utils
+Suggests:
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Collate:
+    'options.R'
+    'hayes_models.R'
+    'graph_syntax.R'
+    'plots.R'
+    'classic_process.R'
+    'bayesian_process.R'
+    'zzz.R'
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspStatsNg,
+    RensDofferhoff/jaspBayesNg
