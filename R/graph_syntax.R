@@ -5,7 +5,7 @@
 # ── Readiness & Input Validation ──────────────────────────────────────────────
 
 .proc_nonempty_str <- function(x) {
-  is.character(x) && length(x) == 1L && !is.na(x) && nzchar(trimws(x))
+  !is.null(jaspNg::jasp_cell_str(x))
 }
 
 proc_model_is_complete <- function(mod) {
@@ -73,14 +73,7 @@ proc_validate_dataset_inputs <- function(df, dep_safe, cov_safe, fac_safe, safe_
   cont_vars <- unique(c(dep_safe, cov_safe))
   for (v in cont_vars) {
     if (!(v %in% names(df))) next
-    vals <- df[[v]]
-    if (any(is.infinite(vals), na.rm = TRUE)) {
-      jaspNg::jasp_validation_error(sprintf(
-        "Variable '%s' contains infinite values.",
-        safe_to_display[[v]] %||% v
-      ))
-    }
-    vv <- stats::var(vals, na.rm = TRUE)
+    vv <- jaspStatsNg::js_safe_var(df[[v]], na.rm = TRUE)
     if (is.na(vv) || vv <= 0) {
       jaspNg::jasp_validation_error(sprintf(
         "Variable '%s' has zero variance.",
@@ -110,7 +103,14 @@ proc_build_safe_frame <- function(df_raw, alias_map, safe_to_display, cov_safe, 
   df[["__row_id"]] <- NULL
 
   for (v in unique(c(dep_safe, cov_safe))) {
-    if (v %in% names(df)) df[[v]] <- jaspNg::jasp_to_numeric(df[[v]])
+    if (v %in% names(df)) {
+      df[[v]] <- jaspNg::jasp_coerce_numeric(
+        df[[v]],
+        label     = safe_to_display[[v]] %||% v,
+        allow_na  = TRUE,
+        allow_inf = FALSE
+      )
+    }
   }
 
   fac_meta <- list(
@@ -195,21 +195,14 @@ proc_alias_model_spec <- function(mod, alias_map) {
 
 proc_decode_safe_term <- function(term, safe_to_display, fac_meta = NULL, sep = ":") {
   if (is.null(term) || length(term) == 0L) return(character(0))
-  vapply(as.character(term), function(s) {
-    if (is.na(s) || !nzchar(s)) return("")
-    if (identical(s, "(Intercept)")) return("(Intercept)")
-    parts <- strsplit(s, "__|:", perl = TRUE)[[1L]]
-    dec_parts <- vapply(parts, function(p) {
-      if (!is.null(fac_meta) && p %in% names(fac_meta$dummy_to_display)) {
-        return(unname(fac_meta$dummy_to_display[[p]]))
-      }
-      if (p %in% names(safe_to_display)) {
-        return(unname(safe_to_display[[p]]))
-      }
-      .proc_decode_placeholder_names(p)
-    }, character(1L), USE.NAMES = FALSE)
-    paste(dec_parts, collapse = sep)
-  }, character(1L), USE.NAMES = FALSE)
+  dec_map <- safe_to_display
+  if (!is.null(fac_meta) && length(fac_meta$dummy_to_display) > 0L) {
+    dec_map <- c(fac_meta$dummy_to_display, dec_map)
+  }
+  s <- gsub("__", ":", as.character(term), fixed = TRUE)
+  out <- jaspNg::jasp_decode_model_term(s, alias_map = dec_map, sep = sep)
+  out[is.na(out)] <- ""
+  .proc_decode_placeholder_names(out)
 }
 
 proc_decode_syntax_for_display <- function(syntax, safe_to_display, fac_meta = NULL) {
@@ -694,7 +687,7 @@ proc_mean_center <- function(graph, df, cov_safe, mean_centered_moderation = TRU
   for (v in int_members) {
     if ((v %in% cov_safe) && (v %in% names(df))) {
       vals <- df[[v]]
-      mu <- mean(vals[is_complete], na.rm = TRUE)
+      mu <- jaspStatsNg::js_safe_mean(vals[is_complete], na.rm = TRUE)
       if (is.finite(mu)) {
         vals[is_complete] <- vals[is_complete] - mu
         df[[v]] <- vals
@@ -768,9 +761,8 @@ proc_compute_mod_probes <- function(graph, df_centered, fac_meta, contrasts_used
     } else {
       v_comp <- df_centered[[m]][is_complete]
       if (identical(probe_type, "meanSD")) {
-        mu <- mean(v_comp, na.rm = TRUE)
-        sd_v <- stats::sd(v_comp, na.rm = TRUE)
-        pvals <- mu + probe_sds * sd_v
+        ms <- jaspStatsNg::js_safe_mean_and_std(v_comp, na.rm = TRUE)
+        pvals <- ms$mean + probe_sds * ms$sd
         ptags <- .proc_sd_probe_labels(probe_sds)
       } else {
         probs <- as.numeric(probe_percentiles) / 100.0
@@ -1216,7 +1208,7 @@ proc_compute_standardized_estimates <- function(fitted_model, fac_meta, df_fallb
   if (!is.null(df_fallback)) {
     for (nm in setdiff(names(df_fallback), names(sd_imp))) {
       if (is.numeric(df_fallback[[nm]])) {
-        sd_imp[[nm]] <- stats::sd(df_fallback[[nm]], na.rm = TRUE)
+        sd_imp[[nm]] <- jaspStatsNg::js_safe_std(df_fallback[[nm]], na.rm = TRUE)
       }
     }
   }
@@ -1480,6 +1472,19 @@ proc_compute_standardized_estimates <- function(fitted_model, fac_meta, df_fallb
   graph
 }
 
+.proc_place_unplaced_nodes <- function(graph, na_idx) {
+  if (length(na_idx) == 0L) return(graph)
+  xs <- igraph::V(graph)$posX[!is.na(igraph::V(graph)$posX)]
+  ys <- igraph::V(graph)$posY[!is.na(igraph::V(graph)$posY)]
+  cx <- if (length(xs) > 0L) mean(range(xs)) else 0.5
+  top_y <- if (length(ys) > 0L) max(ys) + 1.0 else 1.0
+  for (k in seq_along(na_idx)) {
+    igraph::V(graph)$posX[na_idx[k]] <- cx + (k - (length(na_idx) + 1) / 2) * 1.1
+    igraph::V(graph)$posY[na_idx[k]] <- top_y
+  }
+  graph
+}
+
 .proc_layout_conceptual <- function(graph) {
   if (any(igraph::V(graph)$isCov %in% TRUE)) {
     graph <- igraph::delete_vertices(graph, igraph::V(graph)[igraph::V(graph)$isCov %in% TRUE])
@@ -1556,18 +1561,7 @@ proc_compute_standardized_estimates <- function(fitted_model, fac_meta, df_fallb
   }
 
   # Ensure any remaining unplaced nodes (e.g., confounders) get deterministic non-overlapping coordinates
-  na_idx <- which(is.na(igraph::V(graph)$posX) | is.na(igraph::V(graph)$posY))
-  if (length(na_idx) > 0L) {
-    xs <- igraph::V(graph)$posX[!is.na(igraph::V(graph)$posX)]
-    ys <- igraph::V(graph)$posY[!is.na(igraph::V(graph)$posY)]
-    cx <- if (length(xs) > 0L) mean(range(xs)) else 0.5
-    top_y <- if (length(ys) > 0L) max(ys) + 1.0 else 1.0
-    for (k in seq_along(na_idx)) {
-      igraph::V(graph)$posX[na_idx[k]] <- cx + (k - (length(na_idx) + 1) / 2) * 1.1
-      igraph::V(graph)$posY[na_idx[k]] <- top_y
-    }
-  }
-  graph
+  .proc_place_unplaced_nodes(graph, which(is.na(igraph::V(graph)$posX) | is.na(igraph::V(graph)$posY)))
 }
 
 .proc_layout_statistical <- function(graph) {
@@ -1600,16 +1594,7 @@ proc_compute_standardized_estimates <- function(fitted_model, fac_meta, df_fallb
   # Place any remaining unplaced non-covariate nodes (e.g., confounders / secondary predictors)
   na_idx <- which(!(igraph::V(graph)$isCov %in% TRUE) &
                     (is.na(igraph::V(graph)$posX) | is.na(igraph::V(graph)$posY)))
-  if (length(na_idx) > 0L) {
-    xs <- igraph::V(graph)$posX[!is.na(igraph::V(graph)$posX)]
-    ys <- igraph::V(graph)$posY[!is.na(igraph::V(graph)$posY)]
-    cx <- if (length(xs) > 0L) mean(range(xs)) else 0.5
-    top_y <- if (length(ys) > 0L) max(ys) + 1.0 else 1.0
-    for (k in seq_along(na_idx)) {
-      igraph::V(graph)$posX[na_idx[k]] <- cx + (k - (length(na_idx) + 1) / 2) * 1.1
-      igraph::V(graph)$posY[na_idx[k]] <- top_y
-    }
-  }
+  graph <- .proc_place_unplaced_nodes(graph, na_idx)
 
   .proc_layout_covariates(graph)
 }
@@ -1742,5 +1727,93 @@ proc_extract_plot_layout <- function(graph, rcg, par_table, safe_to_display, fac
     nodes     = nodes_df,
     edges     = edges_df,
     cov_edges = cov_edges_df
+  )
+}
+
+# ── Shared Pre-Fit Preparation (Reused by Classic & Bayesian Cached Steps) ────
+
+proc_prepare_model_inputs <- function(view, dep_tok, cov_toks, fac_toks, alias_map,
+                                      safe_to_display, mod_spec, mean_centered_moderation,
+                                      na_action, probe_cfg) {
+  df_raw <- view$to_data_frame(include_row_id = TRUE)
+  dep_safe <- unname(alias_map$to_safe[[dep_tok]])
+  cov_safe <- unname(alias_map$to_safe[cov_toks])
+  cov_safe <- cov_safe[!is.na(cov_safe)]
+  fac_safe <- unname(alias_map$to_safe[fac_toks])
+  fac_safe <- fac_safe[!is.na(fac_safe)]
+
+  safe_prep <- proc_build_safe_frame(df_raw, alias_map, safe_to_display, cov_safe, fac_safe, dep_safe)
+  proc_validate_dataset_inputs(safe_prep$df, dep_safe, cov_safe, fac_safe, safe_to_display, list(mod_spec))
+
+  graph_raw <- tryCatch(
+    proc_build_model_graph(mod_spec, dep_safe, safe_to_display),
+    error = function(e) structure(conditionMessage(e), class = "proc_model_error")
+  )
+  if (inherits(graph_raw, "proc_model_error")) {
+    return(list(ok = FALSE, do_fit = FALSE, error = as.character(graph_raw)))
+  }
+
+  hayes_num <- proc_recognize_model_number(graph_raw)
+  do_fit <- .proc_check_fit_model(graph_raw)
+
+  expanded <- proc_expand_dummies_and_interactions(graph_raw, safe_prep$df, safe_prep$fac_meta)
+  graph <- proc_graph_add_par_names(expanded$graph)
+  df_exp <- expanded$df
+  contrasts_used <- expanded$contrasts
+
+  df_fit <- if (do_fit) {
+    proc_mean_center(graph, df_exp, cov_safe,
+                     mean_centered_moderation = isTRUE(mean_centered_moderation),
+                     na_action = na_action)
+  } else {
+    NULL
+  }
+
+  mod_units <- if (do_fit) {
+    proc_compute_mod_probes(
+      graph             = graph,
+      df_centered       = df_fit,
+      fac_meta          = safe_prep$fac_meta,
+      contrasts_used    = contrasts_used,
+      probe_type        = probe_cfg$probe_type,
+      probe_percentiles = probe_cfg$percentiles,
+      probe_sds         = probe_cfg$sds,
+      na_action         = na_action
+    )
+  } else {
+    list()
+  }
+
+  rcg <- proc_build_res_cov_graph(graph, mod_spec)
+  syntax_raw <- proc_build_syntax(graph, rcg, mod_units, safe_prep$fac_meta)
+  syntax_disp <- proc_decode_syntax_for_display(syntax_raw, safe_to_display, safe_prep$fac_meta)
+
+  if (!do_fit) {
+    return(list(
+      ok                 = TRUE,
+      do_fit             = FALSE,
+      hayes_number       = hayes_num,
+      syntax_raw         = syntax_raw,
+      syntax_display     = syntax_disp,
+      conceptual_layout  = proc_extract_plot_layout(graph, rcg, NULL, safe_to_display, safe_prep$fac_meta, type = "conceptual"),
+      statistical_layout = proc_extract_plot_layout(graph, rcg, NULL, safe_to_display, safe_prep$fac_meta, type = "statistical"),
+      fac_meta           = safe_prep$fac_meta,
+      has_contrasts      = length(contrasts_used) > 0L
+    ))
+  }
+
+  list(
+    ok             = TRUE,
+    do_fit         = TRUE,
+    graph          = graph,
+    rcg            = rcg,
+    df_exp         = df_exp,
+    df_fit         = df_fit,
+    row_ids        = safe_prep$row_ids,
+    fac_meta       = safe_prep$fac_meta,
+    has_contrasts  = length(contrasts_used) > 0L,
+    hayes_number   = hayes_num,
+    syntax_raw     = syntax_raw,
+    syntax_display = syntax_disp
   )
 }

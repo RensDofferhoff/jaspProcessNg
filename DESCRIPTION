@@ -11,7 +11,6 @@ License: GPL (>= 2)
 Encoding: UTF-8
 Imports:
     blavaan,
-    coda,
     dagitty,
     igraph,
     jaspBayesNg,
@@ -20,9 +19,7 @@ Imports:
     jaspStatsNg,
     lavaan,
     loo,
-    rjags,
     rstan,
-    runjags,
     stats,
     utils
 Suggests:
